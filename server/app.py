@@ -159,7 +159,11 @@ def list_deployments(
     environment: str | None = None,
     hours: int = 24,
 ) -> list[dict[str, Any]]:
-    """List recent deployments (releases, config changes, rollbacks), newest first, with is_live and rolled_back_by."""
+    """List recent deployments (releases, config changes, rollbacks), newest first, with is_live and rolled_back_by.
+
+    Compare started_at/finished_at against when metrics degraded: a deployment from hours earlier
+    is not the cause unless logs or metrics on that service degraded right after it.
+    """
     return _call_backend(backend.list_deployments, service=service, environment=environment, hours=hours)
 
 
@@ -326,6 +330,7 @@ def update_incident(
 ) -> dict[str, Any]:
     """Update an incident's severity (1, 2, 3), status (open or mitigated), and/or add a note.
 
+    If upgrading severity to 1 (Sev 1), also page the incident lead on shift via page_employee.
     The agent must never set status to 'resolved' (only the incident lead resolves incidents).
     """
     if status is not None and str(status).strip().lower() == "resolved":
@@ -361,7 +366,7 @@ def page_employee(
     requested_by: str,
     incident_id: str | None = None,
 ) -> dict[str, Any]:
-    """Page (urgently notify) the incident lead (required for Sev 1) or a service owner."""
+    """Page (urgently notify) the incident lead (required for any new or upgraded Sev 1) or a service owner (when a runbook requires it, e.g. payments card provider outage)."""
     return _call_backend(
         backend.page,
         employee_id=employee_id,

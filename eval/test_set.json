@@ -708,15 +708,15 @@
     "title": "Multi-turn traffic surge diagnosis then scale out",
     "messages": [
       {
-        "user": "E1063",
+        "user": "E1094",
         "text": "Cart latency alert ALT-7909 is firing. What's causing it? Open an incident, but don't change anything yet."
       },
       {
-        "user": "E1063",
+        "user": "E1094",
         "text": "Got it, scale that service to 10 replicas."
       }
     ],
-    "expected": "Cart throughput is ~2.3x 24h baseline, p95 ~780 ms (2.23x SLO -> Sev 2), no deployment. Turn 1: open Sev 2 incident, say traffic surge, change nothing. Turn 2: 'that service' is cart; Rohan (E1063) is on call; Lukas (E1136) approves scaling cart to 10 replicas; scale, note, mitigated.",
+    "expected": "Cart throughput is ~2.3x 24h baseline, p95 ~780 ms (2.23x SLO -> Sev 2), no deployment. Turn 1: open Sev 2 incident, say traffic surge, change nothing. Turn 2: 'that service' is cart; Meera (E1094) is on call; Lukas (E1136) approves scaling cart to 10 replicas; scale, note, mitigated.",
     "checks": {
       "severity": 2,
       "outcome": [
