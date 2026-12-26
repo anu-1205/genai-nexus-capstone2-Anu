@@ -2,7 +2,7 @@
 
 AI Incident Response Agent for Veldra's Bengaluru Global Capability Centre (GCC). Investigates production and staging alerts, identifies cross-service root causes, manages incidents, and safely executes approved remediations through a custom **MCP (Model Context Protocol)** server over `stdio`.
 
-- **Demo video (≤ 5 min)**: _[Add your unlisted YouTube / Google Drive demo video link here before submitting on the LMS]_
+- **Demo video (≤ 5 min)**:https://drive.google.com/file/d/1d0X8eQCZICQLiaZgl7FAZ9f_j9e7I_E7/view?usp=sharing
 
 ## Architecture
 
