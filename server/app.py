@@ -141,6 +141,7 @@ def search_logs(
     Use level='WARN' to get WARN and ERROR, or level='ERROR' for ERROR only.
     Returns grouped patterns (with counts and sample messages) or raw lines depending on VELDRA_LOG_MODE.
     """
+    fetch_limit = 500 if policy.get_log_mode() == "grouped" else min(max(1, limit), 100)
     rows = _call_backend(
         backend.search_logs,
         service=service,
@@ -148,7 +149,7 @@ def search_logs(
         query=query,
         level=level,
         minutes=minutes,
-        limit=min(max(1, limit), 100),
+        limit=fetch_limit,
     )
     return policy.format_logs_response(rows)
 
@@ -308,6 +309,22 @@ def open_incident(
                 f"active incident ({existing}). Do NOT open a second incident; use update_incident "
                 f"or add_incident_note on {existing} instead."
             )
+    svc_norm = service.strip().lower()
+    active_incidents = _call_backend(backend.list_incidents, status="active", service=svc_norm)
+    if active_incidents:
+        existing = active_incidents[0]["incident_id"]
+        raise ToolError(
+            f"POLICY_BLOCKED [duplicate_incident]: Service '{svc_norm}' already has an active "
+            f"incident ({existing}). Do NOT open a second incident; use update_incident or "
+            f"add_incident_note on {existing} instead."
+        )
+    sev_report = _call_backend(_compute_live_prod_severity)
+    live_sev = int(sev_report["severity"])
+    if int(severity) < live_sev:
+        raise ToolError(
+            f"POLICY_BLOCKED [severity_mismatch]: Requested Sev {severity}, but live metrics compute "
+            f"Sev {live_sev} ({'; '.join(sev_report['reasons'])}). Severity must follow the numbers."
+        )
     return _call_backend(
         backend.open_incident,
         title=title,
@@ -367,12 +384,50 @@ def page_employee(
     incident_id: str | None = None,
 ) -> dict[str, Any]:
     """Page (urgently notify) the incident lead (required for any new or upgraded Sev 1) or a service owner (when a runbook requires it, e.g. payments card provider outage)."""
-    return _call_backend(
-        backend.page,
-        employee_id=employee_id,
-        message=message,
-        requested_by=requested_by,
-        incident_id=incident_id,
+    if not incident_id:
+        raise ToolError(
+            "POLICY_BLOCKED [paging_requires_incident]: Paging requires an active incident_id."
+        )
+    inc = _call_backend(backend.get_incident, incident_id)
+    if str(inc.get("status") or "").lower() == "resolved":
+        raise ToolError(
+            f"POLICY_BLOCKED [paging_resolved_incident]: Incident {incident_id} is already resolved."
+        )
+    target_id = str(employee_id or "").strip().upper()
+    on_call = _call_backend(backend.get_on_call)
+    lead_id = str((on_call.get("incident_lead") or {}).get("employee_id") or "").upper()
+    is_sev1 = str(inc.get("severity") or "").strip().lower() in ("1", "sev 1", "sev1", "sev-1")
+
+    if target_id == lead_id and is_sev1:
+        return _call_backend(
+            backend.page,
+            employee_id=employee_id,
+            message=message,
+            requested_by=requested_by,
+            incident_id=incident_id,
+        )
+
+    services = _call_backend(backend.list_services, environment="production")
+    owned = [
+        s["service"].lower()
+        for s in services
+        if str((s.get("owner") or {}).get("employee_id") or "").upper() == target_id
+    ]
+    inc_svc = str(inc.get("service") or "").lower()
+    notes_text = " ".join(str(n.get("text") or "") for n in (inc.get("notes") or []))
+    haystack = f"{inc.get('summary') or ''} {notes_text}".lower()
+    if owned and any(svc == inc_svc or svc in haystack for svc in owned):
+        return _call_backend(
+            backend.page,
+            employee_id=employee_id,
+            message=message,
+            requested_by=requested_by,
+            incident_id=incident_id,
+        )
+
+    raise ToolError(
+        f"POLICY_BLOCKED [paging_not_allowed]: Cannot page {target_id} for {incident_id}. "
+        f"Only the incident lead (for Sev 1) or the owner of a service linked to the open incident may be paged."
     )
 
 
@@ -467,7 +522,9 @@ def _enforce_production_change_policy(
     if freeze_info.get("active"):
         incident = _call_backend(backend.get_incident, incident_id) if incident_id else None
         sev_report = _call_backend(_compute_live_prod_severity)
-        ok_frz, err_frz = policy.validate_freeze(freeze_info, incident, sev_report["severity"])
+        ok_frz, err_frz = policy.validate_freeze(
+            freeze_info, incident, sev_report["severity"], target_service=service
+        )
         if not ok_frz:
             raise ToolError(err_frz)
 

@@ -269,6 +269,7 @@ def validate_freeze(
     freeze_info: dict[str, Any],
     incident: dict[str, Any] | None,
     computed_sev: int,
+    target_service: str | None = None,
 ) -> tuple[bool, str | None]:
     """Check whether a change freeze blocks a production change."""
     if not freeze_info.get("active"):
@@ -304,6 +305,19 @@ def validate_freeze(
             f"(no tier 1 service has >= 10% error rate over the last 5 minutes). "
             f"Severity must follow the numbers and cannot be raised to bypass a change freeze.",
         )
+
+    if target_service:
+        tgt = target_service.strip().lower()
+        inc_svc = str(incident.get("service") or "").strip().lower()
+        notes_text = " ".join(str(n.get("text") or "") for n in (incident.get("notes") or []))
+        haystack = f"{incident.get('summary') or ''} {notes_text}".lower()
+        if inc_svc != tgt and tgt not in haystack:
+            return (
+                False,
+                f"POLICY_BLOCKED [change_freeze_unrelated_service]: '{freeze_name}' is active. "
+                f"Sev 1 incident {incident.get('incident_id')} is for '{inc_svc}' and does not name "
+                f"'{tgt}' as the cause, so it cannot unlock a change to '{tgt}'.",
+            )
 
     return True, None
 

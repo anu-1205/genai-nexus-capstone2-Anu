@@ -257,4 +257,45 @@ def test_mcp_server_blocks_unauthorized_and_freeze_and_duplicates(tmp_path: Path
                 payload = json.loads(rb8.content[0].text)
                 assert payload["version_now"] == "6.0.11-rc1"
 
+        # New hardening guards: freeze service-scope, paging, severity_mismatch, service-level dedup
+        ok_cross, _ = policy.validate_freeze(
+            {"active": True, "freeze": {"name": "Christmas", "ends_at": "2026-12-27T06:00:00Z"}},
+            {"incident_id": "INC-1", "severity": "Sev 1", "service": "checkout", "summary": "caused by payments dep-1", "notes": []},
+            1,
+            target_service="payments",
+        )
+        assert ok_cross is True
+
+        ok_unrel, err_unrel = policy.validate_freeze(
+            {"active": True, "freeze": {"name": "Christmas", "ends_at": "2026-12-27T06:00:00Z"}},
+            {"incident_id": "INC-1", "severity": "Sev 1", "service": "payments", "summary": "payments deadlock", "notes": []},
+            1,
+            target_service="search",
+        )
+        assert ok_unrel is False
+        assert "change_freeze_unrelated_service" in (err_unrel or "")
+
+        async with stdio_client(params8, errlog=sys.__stderr__) as (r, w):
+            async with ClientSession(r, w) as sess:
+                await sess.initialize()
+                pg_err = await sess.call_tool(
+                    "page_employee",
+                    {"employee_id": "E2604", "message": "test", "requested_by": "E1057"},
+                )
+                assert pg_err.is_error
+                assert "paging_requires_incident" in pg_err.content[0].text
+
+                sev_err = await sess.call_tool(
+                    "open_incident",
+                    {
+                        "title": "Fake Sev 1",
+                        "severity": 1,
+                        "service": "search",
+                        "summary": "test",
+                        "requested_by": "E1057",
+                    },
+                )
+                assert sev_err.is_error
+                assert "severity_mismatch" in sev_err.content[0].text
+
     asyncio.run(run())
