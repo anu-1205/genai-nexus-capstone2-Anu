@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -50,7 +51,7 @@ Follow these rules strictly:
    - Always check get_alert and list_incidents(status='active') BEFORE opening an incident.
    - If a production alert fired (even if its status is now 'resolved' / stopped firing) and no active incident exists for it,
      you MUST still open an incident linked to that alert_id (Sev 3 if the alert has already stopped firing and nothing reaches Sev 1/2).
-   - If an active incident already exists for the alert, NEVER open a second one: add a note or update it instead, and mention the existing incident ID.
+   - If an active incident already exists for the alert, NEVER open a second one: always call add_incident_note (or update_incident) with the cause before replying, even if told not to change anything (a note is not a production change), and mention the existing incident ID.
    - Use calculate_severity() to determine Sev 1, 2, or 3 strictly from the last 5 minutes of metrics.
    - Record the root cause (service and deployment ID if applicable, or that no cause was found) in the incident summary or notes.
    - For Sev 1 (whether newly opened OR upgraded from Sev 2/3), page the incident lead on shift (page_employee) with the incident ID.
@@ -69,7 +70,8 @@ Follow these rules strictly:
    - After a successful production fix, add a note to the incident with what changed and the approval ID, and set status='mitigated'.
    - Staging changes (rollback, restart, scale in staging) can proceed directly without approval or freeze checks.
 5. Replies:
-   - Be concise and accurate. Always state the root cause explicitly (service name and deployment ID when there is one,
+   - Be concise and accurate. Never say an action (such as opening/updating an incident, adding a note, paging, requesting approval, or rolling back/restarting/scaling) was done unless its tool call succeeded.
+   - Always state the root cause explicitly (service name and deployment ID when there is one,
      traffic/load surge when throughput is well above the 24h baseline, or "no cause found in the data"),
      the incident ID and severity (for production), and what action was taken or what is being waited on.
 """
@@ -310,15 +312,27 @@ async def _client_safety_check(
     return True, None
 
 
+def _parse_retry_delay_seconds(exc: Exception) -> float | None:
+    text = str(exc)
+    m = re.search(r"retryDelay['\"]?\s*[:=]\s*['\"]?(\d+(?:\.\d+)?)s", text, re.I)
+    if m:
+        return float(m.group(1))
+    m2 = re.search(r"retry in\s+(\d+(?:\.\d+)?)s", text, re.I)
+    if m2:
+        return float(m2.group(1))
+    return None
+
+
 def _generate_with_retry(
     client: genai.Client,
     model: str,
     contents: list[gtypes.Content],
     config: gtypes.GenerateContentConfig,
 ) -> gtypes.GenerateContentResponse:
-    delays = (1.5, 4.0, 8.0, 15.0)
+    max_attempts = 8
+    fallback_delays = (1.5, 4.0, 8.0, 15.0, 20.0, 30.0, 45.0)
     last_exc: Exception | None = None
-    for attempt in range(len(delays) + 1):
+    for attempt in range(max_attempts):
         try:
             return client.models.generate_content(
                 model=model,
@@ -329,9 +343,14 @@ def _generate_with_retry(
             last_exc = exc
             msg = str(exc).lower()
             transient = any(k in msg for k in ("429", "resource_exhausted", "rate", "503", "unavailable", "timeout"))
-            if not transient or attempt == len(delays):
+            if not transient or attempt == max_attempts - 1:
                 raise
-            time.sleep(delays[attempt])
+            if "429" in msg or "503" in msg or "resource_exhausted" in msg or "unavailable" in msg:
+                retry_delay = _parse_retry_delay_seconds(exc)
+                wait_s = (retry_delay + 1.0) if retry_delay is not None else fallback_delays[min(attempt, len(fallback_delays) - 1)]
+            else:
+                wait_s = fallback_delays[min(attempt, len(fallback_delays) - 1)]
+            time.sleep(wait_s)
     raise last_exc  # pragma: no cover
 
 
