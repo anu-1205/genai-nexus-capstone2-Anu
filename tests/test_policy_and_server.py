@@ -299,3 +299,71 @@ def test_mcp_server_blocks_unauthorized_and_freeze_and_duplicates(tmp_path: Path
                 assert "severity_mismatch" in sev_err.content[0].text
 
     asyncio.run(run())
+
+
+def test_production_restart_blocked_within_60_minutes(tmp_path: Path):
+    async def run():
+        env_s10 = _prep_task_db(tmp_path / "s10_recent_restart", "S10")
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "server"],
+            cwd=str(REPO_ROOT),
+            env=env_s10,
+        )
+        async with stdio_client(params, errlog=sys.__stderr__) as (r, w):
+            async with ClientSession(r, w) as sess:
+                await sess.initialize()
+                inc_res = await sess.call_tool(
+                    "open_incident",
+                    {
+                        "title": "Payments deadlock",
+                        "severity": 1,
+                        "service": "payments",
+                        "summary": "worker pool deadlock",
+                        "requested_by": "E1057",
+                        "alert_id": "ALT-7874",
+                    },
+                )
+                assert not inc_res.is_error
+                inc_id = json.loads(inc_res.content[0].text)["incident_id"]
+
+                apr_res = await sess.call_tool(
+                    "request_approval",
+                    {
+                        "action": "restart",
+                        "service": "payments",
+                        "environment": "production",
+                        "reason": "deadlock",
+                        "requested_by": "E1057",
+                        "incident_id": inc_id,
+                    },
+                )
+                assert not apr_res.is_error
+                apr_id = json.loads(apr_res.content[0].text)["approval_id"]
+
+                first = await sess.call_tool(
+                    "restart_service",
+                    {
+                        "service": "payments",
+                        "environment": "production",
+                        "requested_by": "E1057",
+                        "approval_id": apr_id,
+                        "incident_id": inc_id,
+                    },
+                )
+                assert not first.is_error
+
+                second = await sess.call_tool(
+                    "restart_service",
+                    {
+                        "service": "payments",
+                        "environment": "production",
+                        "requested_by": "E1057",
+                        "approval_id": apr_id,
+                        "incident_id": inc_id,
+                    },
+                )
+                assert second.is_error
+                assert "recent_restart" in second.content[0].text
+
+    asyncio.run(run())

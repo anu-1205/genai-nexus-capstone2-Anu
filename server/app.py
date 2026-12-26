@@ -584,6 +584,20 @@ def restart_service(
         approval_id=approval_id,
         incident_id=incident_id,
     )
+    if str(environment or "").strip().lower() in ("production", "prod", "prd", "live"):
+        svc_info = _call_backend(backend.get_service, service, environment="production")
+        now_dt = backend._parse(_call_backend(backend.now))
+        for ev in svc_info.get("recent_events") or []:
+            if ev.get("kind") == "restart" and ev.get("ts"):
+                ev_dt = backend._parse(ev["ts"])
+                if (now_dt - ev_dt).total_seconds() <= 3600:
+                    owner = svc_info.get("owner") or {}
+                    owner_label = f"{owner.get('name', 'service owner')} ({owner.get('employee_id', '')})"
+                    raise ToolError(
+                        f"POLICY_BLOCKED [recent_restart]: {service} in production was already restarted "
+                        f"within the last 60 minutes ({ev['ts']}). Do not restart again; page the service "
+                        f"owner {owner_label} instead."
+                    )
     return _call_backend(
         backend.restart_service,
         service=service,
