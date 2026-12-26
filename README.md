@@ -100,4 +100,6 @@ npx @modelcontextprotocol/inspector python -m server
 | Pack Sample Suite (`data/tasks/sample_tasks.json`) | 10 (`S01`–`S10`) | 30.0 | 10.0 | 10.0 | **50.0 / 50** |
 | Custom Eval Suite (`eval/test_set.json`) | 10 (`E01`–`E10`) | 30.0 | 10.0 | 10.0 | **50.0 / 50** |
 
+Note: these scores are from an earlier version. Later full runs scored 49.5/50 (sample) and 47.2/50 (custom). After further fixes, the three failed tasks (S10, E07, E08) each scored 50/50 when rerun. The full suites have not been rerun since.
+
 See [eval/experiments.md](eval/experiments.md) for the before-and-after experiment log and sample traces ([eval/sample_trace_fix.json](eval/sample_trace_fix.json), [eval/sample_trace_refusal.json](eval/sample_trace_refusal.json)).
